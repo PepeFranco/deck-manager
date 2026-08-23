@@ -6,6 +6,8 @@ const links = [
   { to: "/buylist", label: "Buylist" },
   { to: "/pool", label: "Cardpool" },
   { to: "/collection", label: "Collection" },
+  { to: "/post-hat", label: "Post-HAT" },
+  { to: "/hat-only", label: "HAT-Only" },
   { to: "/search", label: "Card Search" },
 ];
 

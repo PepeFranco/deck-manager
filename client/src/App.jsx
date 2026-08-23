@@ -7,6 +7,8 @@ import DeckBuilder from "./pages/DeckBuilder";
 import Collection from "./pages/Collection";
 import Buylist from "./pages/Buylist";
 import Pool from "./pages/Pool";
+import PostHat from "./pages/PostHat";
+import HatOnly from "./pages/HatOnly";
 import { useCollection } from "./hooks/useCollection";
 import { useDecks } from "./hooks/useDecks";
 import { useCardDb } from "./hooks/useCardDb";
@@ -37,6 +39,8 @@ export default function App() {
           <Route path="/collection" element={<Collection collectionState={collectionState} formatState={formatState} cardDb={cardDb} />} />
           <Route path="/buylist" element={<Buylist deckState={deckState} collectionState={collectionState} cardDb={cardDb} formatState={formatState} />} />
           <Route path="/pool" element={<Pool deckState={deckState} cardDb={cardDb} collectionState={collectionState} formatState={formatState} />} />
+          <Route path="/post-hat" element={<PostHat collectionState={collectionState} cardDb={cardDb} />} />
+          <Route path="/hat-only" element={<HatOnly collectionState={collectionState} cardDb={cardDb} />} />
         </Routes>
       </main>
     </div>

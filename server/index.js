@@ -13,7 +13,7 @@ const DECKS_DIR = path.resolve(__dirname, '../decks');
 
 if (!fs.existsSync(DECKS_DIR)) fs.mkdirSync(DECKS_DIR, { recursive: true });
 
-const FORMAT_IDS = ['edison', 'dino-rabbit', 'redu', 'hat'];
+const FORMAT_IDS = ['edison', 'tengu', 'dino-rabbit', 'redu', 'hat'];
 FORMAT_IDS.forEach((f) => {
   const dir = path.join(DECKS_DIR, f);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir);
