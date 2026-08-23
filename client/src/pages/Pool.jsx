@@ -204,7 +204,7 @@ export default function Pool({ deckState, cardDb, collectionState, formatState }
 
   const totalCounts = useMemo(() => {
     const c = { monster: 0, spell: 0, trap: 0, extra: 0 };
-    poolCards.forEach(({ card }) => c[cardKind(card)]++);
+    poolCards.forEach(({ card, total }) => { c[cardKind(card)] += total; });
     return c;
   }, [poolCards]);
 
@@ -261,7 +261,8 @@ export default function Pool({ deckState, cardDb, collectionState, formatState }
       <div className="space-y-8">
         {byLetter.map(([letter, entries]) => {
           const counts = { monster: 0, spell: 0, trap: 0, extra: 0 };
-          entries.forEach(({ card }) => counts[cardKind(card)]++);
+          entries.forEach(({ card, total }) => { counts[cardKind(card)] += total; });
+          const sectionTotal = entries.reduce((s, e) => s + e.total, 0);
           const countStr = [
             counts.monster && `${counts.monster} monsters`,
             counts.spell && `${counts.spell} spells`,
@@ -272,7 +273,7 @@ export default function Pool({ deckState, cardDb, collectionState, formatState }
             <div key={letter}>
               <div className="flex items-baseline gap-2 mb-2 border-b border-gray-100 pb-1">
                 <span className="text-sm font-bold text-black">{letter}</span>
-                <span className="text-xs text-gray-400">{countStr}</span>
+                <span className="text-xs text-gray-400">{sectionTotal} cards · {countStr}</span>
               </div>
               <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-9 gap-2">
                 {entries.flatMap(({ card, total }) => {
