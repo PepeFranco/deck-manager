@@ -13,16 +13,16 @@ const DECKS_DIR = path.resolve(__dirname, '../decks');
 
 if (!fs.existsSync(DECKS_DIR)) fs.mkdirSync(DECKS_DIR, { recursive: true });
 
-const FORMAT_IDS = ['edison', 'tengu', 'dino-rabbit', 'redu', 'hat'];
+const FORMAT_IDS = ['perfect-circle', 'edison', 'tengu', 'dino-rabbit', 'redu', 'hat'];
 FORMAT_IDS.forEach((f) => {
   const dir = path.join(DECKS_DIR, f);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir);
 });
 
 const app = express();
-const PORT = 3001;
+const PORT = 4001;
 
-app.use(cors({ origin: 'http://localhost:5173' }));
+app.use(cors({ origin: 'http://localhost:5174' }));
 app.use(express.json());
 
 // ── Load local card DB ──────────────────────────────────────────────────────

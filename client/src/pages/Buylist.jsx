@@ -2,6 +2,9 @@ import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import CardDetailModal from "../components/CardDetailModal";
 import LegalityBadge from "../components/LegalityBadge";
+import { computeConsumed, computeBuylistForFormat } from "../lib/buylist";
+import { FORMATS } from "../data/formats";
+import { buildBuylistExportHtml } from "../lib/buylistExportHtml";
 
 const BOUGHT_KEY = "buylist_bought";
 
@@ -81,159 +84,15 @@ export default function Buylist({ deckState, collectionState, cardDb, formatStat
   const [selectedCard, setSelectedCard] = useState(null);
   const [buyMode, setBuyMode] = useState("any1");
 
-  const unbuiltDecks = decks.filter((d) => !d.built && (format?.id === "all" || !d.format || d.format === format?.id));
+  // Cards consumed by built decks (shared across formats)
+  const consumed = useMemo(() => computeConsumed(decks, byId), [decks, byId]);
 
-  // Cards consumed by built decks
-  const consumed = useMemo(() => {
-    const map = {};
-    decks.filter((d) => d.built).forEach((d) => {
-      [...d.main, ...d.extra, ...d.side].forEach((id) => {
-        const card = byId.get(id);
-        if (card) map[card.name] = (map[card.name] || 0) + 1;
-      });
-    });
-    return map;
-  }, [decks, byId]);
+  const { unbuiltDecks, missingCards, pending, groupedByPriority, simultaneousCards, any2GroupedByPriority } = useMemo(
+    () => computeBuylistForFormat(format?.id, { decks, byId, ownedCounts, consumed, bought }),
+    [format?.id, decks, byId, ownedCounts, consumed, bought]
+  );
 
-  // Aggregate missing cards across all unbuilt decks
-  const missingCards = useMemo(() => {
-    const needed = {}; // cardName -> { needed: count, decks: Set }
-    unbuiltDecks.forEach((deck) => {
-      const idCounts = {};
-      [...deck.main, ...deck.extra, ...deck.side].forEach((id) => {
-        idCounts[id] = (idCounts[id] || 0) + 1;
-      });
-      Object.entries(idCounts).forEach(([id, count]) => {
-        const card = byId.get(Number(id));
-        if (!card) return;
-        const owned = ownedCounts[card.name] || 0;
-        const used = consumed[card.name] || 0;
-        const available = Math.max(0, owned - used);
-        const short = count - available;
-        if (short > 0) {
-          if (!needed[card.name]) needed[card.name] = { needed: 0, decks: new Set() };
-          needed[card.name].needed = Math.max(needed[card.name].needed, short);
-          needed[card.name].decks.add(deck.name);
-        }
-      });
-    });
-    return Object.entries(needed)
-      .map(([name, info]) => ({ name, needed: info.needed, decks: [...info.decks] }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [unbuiltDecks, byId, ownedCounts, consumed]);
-
-  const pending = missingCards.filter((c) => !bought.has(c.name));
   const boughtList = missingCards.filter((c) => bought.has(c.name));
-
-  // How many cards each deck is still short (for priority ordering)
-  const deckMissingCounts = useMemo(() => {
-    const result = {};
-    unbuiltDecks.forEach((deck) => {
-      let missing = 0;
-      const idCounts = {};
-      [...deck.main, ...deck.extra, ...deck.side].forEach((id) => {
-        idCounts[id] = (idCounts[id] || 0) + 1;
-      });
-      Object.entries(idCounts).forEach(([id, count]) => {
-        const card = byId.get(Number(id));
-        if (!card) return;
-        const owned = ownedCounts[card.name] || 0;
-        const used = consumed[card.name] || 0;
-        const available = Math.max(0, owned - used);
-        if (available < count) missing += count - available;
-      });
-      result[deck.name] = missing;
-    });
-    return result;
-  }, [unbuiltDecks, byId, ownedCounts, consumed]);
-
-  // Group pending cards by how many cards their nearest deck is still missing
-  // Priority 1 = buying this card completes a deck, 2 = one more needed after, etc.
-  const groupedByPriority = useMemo(() => {
-    const groups = new Map();
-    pending.forEach((item) => {
-      const priority = Math.min(...item.decks.map((d) => deckMissingCounts[d] ?? Infinity));
-      if (!isFinite(priority)) return;
-      if (!groups.has(priority)) groups.set(priority, []);
-      groups.get(priority).push(item);
-    });
-    return [...groups.entries()]
-      .sort((a, b) => a[0] - b[0])
-      .map(([priority, cards]) => ({ priority, cards }));
-  }, [pending, deckMissingCounts]);
-
-  // Cards needed to sleeve any 2 unbuilt decks at the same time (worst-case pair per card)
-  const simultaneousCards = useMemo(() => {
-    const countsByCard = {}; // cardName -> [copies per deck]
-    const decksByCard = {};
-    unbuiltDecks.forEach((deck) => {
-      const idCounts = {};
-      [...deck.main, ...deck.extra, ...deck.side].forEach((id) => {
-        idCounts[id] = (idCounts[id] || 0) + 1;
-      });
-      Object.entries(idCounts).forEach(([id, count]) => {
-        const card = byId.get(Number(id));
-        if (!card) return;
-        if (!countsByCard[card.name]) countsByCard[card.name] = [];
-        countsByCard[card.name].push(count);
-        if (!decksByCard[card.name]) decksByCard[card.name] = new Set();
-        decksByCard[card.name].add(deck.name);
-      });
-    });
-    return Object.entries(countsByCard)
-      .map(([name, counts]) => {
-        const sorted = [...counts].sort((a, b) => b - a);
-        const needed = sorted[0] + (sorted[1] || 0); // top 2 decks
-        const owned = ownedCounts[name] || 0;
-        const used = consumed[name] || 0;
-        const available = Math.max(0, owned - used);
-        const short = needed - available;
-        return { name, needed, owned: available, short, decks: [...decksByCard[name]] };
-      })
-      .filter((c) => c.short > 0)
-      .sort((a, b) => a.short - b.short || a.name.localeCompare(b.name));
-  }, [unbuiltDecks, byId, ownedCounts, consumed]);
-
-  // Group any2 pending cards by total cards missing from their nearest pair of decks
-  const any2GroupedByPriority = useMemo(() => {
-    const pairTotals = {}; // deckName -> { otherDeckName: totalMissing }
-    for (let i = 0; i < unbuiltDecks.length; i++) {
-      for (let j = i + 1; j < unbuiltDecks.length; j++) {
-        const d1 = unbuiltDecks[i];
-        const d2 = unbuiltDecks[j];
-        const combined = {};
-        [...d1.main, ...d1.extra, ...d1.side, ...d2.main, ...d2.extra, ...d2.side].forEach((id) => {
-          combined[id] = (combined[id] || 0) + 1;
-        });
-        let total = 0;
-        Object.entries(combined).forEach(([id, count]) => {
-          const card = byId.get(Number(id));
-          if (!card) return;
-          const available = Math.max(0, (ownedCounts[card.name] || 0) - (consumed[card.name] || 0));
-          total += Math.max(0, count - available);
-        });
-        if (!pairTotals[d1.name]) pairTotals[d1.name] = {};
-        if (!pairTotals[d2.name]) pairTotals[d2.name] = {};
-        pairTotals[d1.name][d2.name] = total;
-        pairTotals[d2.name][d1.name] = total;
-      }
-    }
-    const any2Pending = simultaneousCards.filter((c) => !bought.has(c.name));
-    const groups = new Map();
-    any2Pending.forEach((item) => {
-      let minPairTotal = Infinity;
-      item.decks.forEach((deckName) => {
-        const pairs = pairTotals[deckName];
-        if (pairs) Object.values(pairs).forEach((t) => { minPairTotal = Math.min(minPairTotal, t); });
-      });
-      if (!isFinite(minPairTotal)) return;
-      if (!groups.has(minPairTotal)) groups.set(minPairTotal, []);
-      groups.get(minPairTotal).push(item);
-    });
-    return [...groups.entries()]
-      .sort((a, b) => a[0] - b[0])
-      .map(([priority, cards]) => ({ priority, cards }));
-  }, [simultaneousCards, unbuiltDecks, byId, ownedCounts, consumed, bought]);
 
   const markBought = (name) => {
     const next = new Set(bought);
@@ -255,6 +114,54 @@ export default function Buylist({ deckState, collectionState, cardDb, formatStat
       markBought(entry.Name);
     } catch (err) {
       alert(err.message);
+    }
+  };
+
+  const [exporting, setExporting] = useState(false);
+
+  const handleExportForPhone = async () => {
+    setExporting(true);
+    try {
+      const dataByFormat = {};
+      FORMATS.forEach((f) => {
+        dataByFormat[f.id] = computeBuylistForFormat(f.id, { decks, byId, ownedCounts, consumed, bought });
+      });
+
+      const neededNames = new Set();
+      Object.values(dataByFormat).forEach((d) => {
+        d.missingCards.forEach((c) => neededNames.add(c.name));
+        d.simultaneousCards.forEach((c) => neededNames.add(c.name));
+      });
+
+      const imagesByName = {};
+      await Promise.all([...neededNames].map(async (name) => {
+        const card = byName.get(name);
+        if (!card) return;
+        try {
+          const res = await fetch(`/images/${card.id}`);
+          if (!res.ok) return;
+          const blob = await res.blob();
+          const dataUrl = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+          });
+          imagesByName[name] = dataUrl;
+        } catch { /* fall back to placeholder for this card */ }
+      }));
+
+      const formats = FORMATS.map((f) => ({ id: f.id, label: f.label }));
+      const html = buildBuylistExportHtml(formats, dataByFormat, imagesByName);
+      const blob = new Blob([html], { type: "text/html" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `buylist-${new Date().toISOString().slice(0, 10)}.html`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -292,8 +199,18 @@ export default function Buylist({ deckState, collectionState, cardDb, formatStat
             const any2Pending = simultaneousCards.filter((c) => !bought.has(c.name));
             const activePending = buyMode === "any2" ? any2Pending : pending;
             const copyText = buyMode === "any2"
-              ? any2Pending.map((c) => `${c.short}x ${c.name}`).join("\n")
-              : pending.map((c) => `${c.needed}x ${c.name}`).join("\n");
+              ? any2GroupedByPriority.map(({ priority, cards: groupCards }) =>
+                  [
+                    priority === 1 ? "Completes a pair of decks" : `${priority} missing from nearest pair`,
+                    ...groupCards.map((c) => `${c.short}x ${c.name}`),
+                  ].join("\n")
+                ).join("\n\n")
+              : groupedByPriority.map(({ priority, cards: groupCards }) =>
+                  [
+                    priority === 1 ? "Completes a deck" : `${priority} missing from nearest deck`,
+                    ...groupCards.map((c) => `${c.needed}x ${c.name}`),
+                  ].join("\n")
+                ).join("\n\n");
             return (
               <>
                 {activePending.length > 0 && (
@@ -304,6 +221,13 @@ export default function Buylist({ deckState, collectionState, cardDb, formatStat
                     {copied ? "Copied!" : "Copy list"}
                   </button>
                 )}
+                <button
+                  onClick={handleExportForPhone}
+                  disabled={exporting}
+                  className="border border-gray-300 hover:border-black text-gray-600 hover:text-black px-3 py-2 rounded-md text-sm transition-colors disabled:opacity-50"
+                >
+                  {exporting ? "Exporting..." : "Export for phone"}
+                </button>
                 <div className="flex border border-gray-300 rounded-md overflow-hidden">
                   {[["any1", "Any 1 deck"], ["any2", "Any 2 decks"]].map(([m, label]) => (
                     <button

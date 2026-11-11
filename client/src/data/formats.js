@@ -30,6 +30,138 @@ function mkFormat({ id, label, cutoffDate, forbidden, limited, semiLimited }) {
   };
 }
 
+// ── Perfect Circle — September 2007 TCG Banlist ─────────────────────────────
+// Card pool: cards released before December 1, 2007 — newest sets are
+// Structure Deck: Rise of the Dragon Lords (Oct 24, 2007) and Gladiator's
+// Assault (Nov 14, 2007); Phantom Darkness (Feb 2008) is out of pool.
+// Named after the Perfect Circle Monarch deck (SJC Orlando, Jan 2008).
+export const PERFECT_CIRCLE = mkFormat({
+  id: "perfect-circle",
+  label: "Perfect Circle (Sep 2007)",
+  cutoffDate: "2007-12-01",
+  forbidden: [
+    // Monsters
+    "Black Luster Soldier - Envoy of the Beginning",
+    "Chaos Emperor Dragon - Envoy of the End",
+    "Chaos Sorcerer",
+    "Cyber Jar",
+    "Cyber-Stein",
+    "Fiber Jar",
+    "Magical Scientist",
+    "Makyura the Destructor",
+    "Sinister Serpent",
+    "Thousand-Eyes Restrict",
+    "Tribe-Infecting Virus",
+    "Tsukuyomi",
+    "Victory Dragon",
+    "Witch of the Black Forest",
+    "Yata-Garasu",
+    // Spells
+    "Butterfly Dagger - Elma",
+    "Change of Heart",
+    "Confiscation",
+    "Dark Hole",
+    "Delinquent Duo",
+    "Graceful Charity",
+    "Harpie's Feather Duster",
+    "Last Will",
+    "Metamorphosis",
+    "Mirage of Nightmare",
+    "Monster Reborn",
+    "Painful Choice",
+    "Pot of Greed",
+    "Raigeki",
+    "Snatch Steal",
+    "The Forceful Sentry",
+    // Traps
+    "Exchange of the Spirit",
+    "Imperial Order",
+    "Last Turn",
+    "Ring of Destruction",
+    "Time Seal",
+  ],
+  limited: [
+    // Monsters
+    "Breaker the Magical Warrior",
+    "Card Trooper",
+    "D.D. Warrior Lady",
+    "Dark Magician of Chaos",
+    "Destiny HERO - Disk Commander",
+    "Elemental HERO Stratos",
+    "Exodia the Forbidden One",
+    "Green Baboon, Defender of the Forest",
+    "Left Arm of the Forbidden One",
+    "Left Leg of the Forbidden One",
+    "Magician of Faith",
+    "Marshmallon",
+    "Morphing Jar",
+    "Neo-Spacian Grand Mole",
+    "Night Assailant",
+    "Right Arm of the Forbidden One",
+    "Right Leg of the Forbidden One",
+    "Sangan",
+    "Snipe Hunter",
+    "Spirit Reaper",
+    "Treeborn Frog",
+    "Twin-Headed Behemoth",
+    // Spells
+    "Book of Moon",
+    "Brain Control",
+    "Card Destruction",
+    "Chain Strike",
+    "Dimension Fusion",
+    "Fissure",
+    "Future Fusion",
+    "Giant Trunade",
+    "Gold Sarcophagus",
+    "Heavy Storm",
+    "Level Limit - Area B",
+    "Limiter Removal",
+    "Mage Power",
+    "Magical Stone Excavation",
+    "Megamorph",
+    "Mystical Space Typhoon",
+    "Overload Fusion",
+    "Premature Burial",
+    "Scapegoat",
+    "Smashing Ground",
+    "Swords of Revealing Light",
+    "United We Stand",
+    // Traps
+    "Call of the Haunted",
+    "Ceasefire",
+    "Crush Card Virus",
+    "Gravity Bind",
+    "Magic Cylinder",
+    "Mind Crush",
+    "Mirror Force",
+    "The Transmigration Prophecy",
+    "Torrential Tribute",
+    "Trap Dustshoot",
+    "Ultimate Offering",
+    "Wall of Revealing Light",
+  ],
+  semiLimited: [
+    // Monsters
+    "Apprentice Magician",
+    "Destiny HERO - Malicious",
+    "Green Gadget",
+    "Jinzo",
+    "Manticore of Darkness",
+    "Mask of Darkness",
+    "Red Gadget",
+    "Yellow Gadget",
+    // Spells
+    "Creature Swap",
+    "Nobleman of Crossout",
+    "Pot of Avarice",
+    "Reinforcement of the Army",
+    // Traps
+    "Reckless Greed",
+    "Royal Decree",
+  ],
+});
+
 // ── Edison — March 2010 TCG Banlist (card pool: cards released before April 25, 2010)
 // Source: official TCG March 2010 F&L list. Gale Dogra / Sixth Sense added per community rules.
 export const EDISON = mkFormat({
@@ -858,7 +990,7 @@ export const HAT = mkFormat({
 // ── All — HAT banlist + cutoff, no format filter on decks ──────────────────
 export const ALL = { ...HAT, id: "all", label: "All" };
 
-export const FORMATS = [ALL, EDISON, TENGU, DINO_RABBIT, REDU, HAT];
+export const FORMATS = [ALL, PERFECT_CIRCLE, EDISON, TENGU, DINO_RABBIT, REDU, HAT];
 export const FORMATS_BY_ID = Object.fromEntries(FORMATS.map((f) => [f.id, f]));
 export const DEFAULT_FORMAT_ID = "edison";
-export const RETRO_FORMAT_IDS = ["edison", "tengu", "dino-rabbit", "redu", "hat"];
+export const RETRO_FORMAT_IDS = ["perfect-circle", "edison", "tengu", "dino-rabbit", "redu", "hat"];

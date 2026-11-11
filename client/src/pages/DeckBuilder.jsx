@@ -42,6 +42,28 @@ function sortExtraIds(ids, byId) {
   });
 }
 
+// Collapses a sorted id list into "Nx Name" lines, preserving sort order
+function groupedLines(sortedIds, byId) {
+  const groups = [];
+  sortedIds.forEach((id) => {
+    const last = groups[groups.length - 1];
+    if (last && last.id === id) last.count++;
+    else groups.push({ id, count: 1 });
+  });
+  return groups.map(({ id, count }) => `${count}x ${byId.get(id)?.name || "Unknown card"}`).join("\n");
+}
+
+function buildDeckText(deck, byId) {
+  const sections = [[`Main (${deck.main.length})`, sortIds(deck.main, byId)]];
+  if (deck.extra.length > 0) sections.push([`Extra (${deck.extra.length})`, sortExtraIds(deck.extra, byId)]);
+  if (deck.side.length > 0) sections.push([`Side (${deck.side.length})`, sortIds(deck.side, byId)]);
+  return [
+    deck.name,
+    "",
+    ...sections.map(([label, ids]) => `${label}\n${groupedLines(ids, byId)}`),
+  ].join("\n\n").trim();
+}
+
 function tcgToCollectionDate(tcgDate) {
   if (!tcgDate) return undefined;
   const d = new Date(tcgDate);
@@ -129,7 +151,7 @@ function DeckStats({ deck, byId, format }) {
   );
 }
 
-function DeckSection({ label, ids, count, byId, ownedCounts, onRemove, format }) {
+function DeckSection({ label, ids, count, byId, ownedCounts, onRemove, onView, format }) {
   const entries = useMemo(() => splitByOwnership(ids, byId, ownedCounts), [ids, byId, ownedCounts]);
 
   if (ids.length === 0) return null;
@@ -150,8 +172,8 @@ function DeckSection({ label, ids, count, byId, ownedCounts, onRemove, format })
               key={`${id}-${i}`}
               className="relative group cursor-pointer"
               style={{ width: 102 }}
-              onClick={() => onRemove(id)}
-              title={`${card.name}${copies > 1 ? ` ×${copies}` : ""}${grayscale ? " (missing)" : ""}\nClick to remove one copy`}
+              onClick={() => onView(card)}
+              title={`${card.name}${copies > 1 ? ` ×${copies}` : ""}${grayscale ? " (missing)" : ""}\nClick to view`}
             >
               <div className={`rounded overflow-hidden border-2 transition-colors ${grayscale ? "border-transparent" : "border-transparent group-hover:border-black"}`}>
                 <img
@@ -176,12 +198,17 @@ function DeckSection({ label, ids, count, byId, ownedCounts, onRemove, format })
                 </span>
               )}
 
-              {/* Hover overlay */}
-              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-colors rounded flex items-center justify-center">
-                <span className="text-white text-xs font-medium opacity-0 group-hover:opacity-100 transition-opacity text-center px-1 leading-tight">
-                  ✕ Remove
-                </span>
-              </div>
+              {/* Remove button (hover only) */}
+              <button
+                onClick={(e) => { e.stopPropagation(); onRemove(id); }}
+                title="Remove one copy"
+                className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/70 hover:bg-red-600 text-white text-xs font-bold leading-none opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center shadow-md"
+              >
+                ✕
+              </button>
+
+              {/* Hover overlay hint */}
+              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors rounded pointer-events-none" />
             </div>
           );
         })}
@@ -190,7 +217,7 @@ function DeckSection({ label, ids, count, byId, ownedCounts, onRemove, format })
   );
 }
 
-function AlphaView({ main, side, extra, byId, ownedCounts, onRemoveMain, onRemoveSide, onRemoveExtra, format }) {
+function AlphaView({ main, side, extra, byId, ownedCounts, onRemoveMain, onRemoveSide, onRemoveExtra, onView, format }) {
   const combined = useMemo(() => [...main, ...extra, ...side].sort((a, b) => {
     const ca = byId.get(a), cb = byId.get(b);
     return (ca?.name || "").localeCompare(cb?.name || "");
@@ -210,6 +237,7 @@ function AlphaView({ main, side, extra, byId, ownedCounts, onRemoveMain, onRemov
       byId={byId}
       ownedCounts={ownedCounts}
       onRemove={onRemove}
+      onView={onView}
       format={format}
     />
   );
@@ -234,6 +262,7 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
   const [recordForm, setRecordForm] = useState({ date: new Date().toISOString().slice(0, 10), wins: "", losses: "", note: "" });
   const [addingRecord, setAddingRecord] = useState(false);
   const [notesValue, setNotesValue] = useState("");
+  const [textCopied, setTextCopied] = useState(false);
   const notesInitializedRef = useRef(false);
   const deckRef = useRef(null);
   const updateDeckRef = useRef(null);
@@ -372,6 +401,17 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
               ))}
             </div>
             <button
+              onClick={() => {
+                navigator.clipboard.writeText(buildDeckText(deck, byId)).then(() => {
+                  setTextCopied(true);
+                  setTimeout(() => setTextCopied(false), 2000);
+                });
+              }}
+              className="text-xs border border-gray-300 text-gray-500 hover:border-black hover:text-black px-3 py-1.5 rounded-md transition-colors"
+            >
+              {textCopied ? "Copied!" : "Export to Text"}
+            </button>
+            <button
               onClick={() => setPanelOpen((o) => !o)}
               className="text-xs border border-gray-300 text-gray-500 hover:border-black hover:text-black px-3 py-1.5 rounded-md transition-colors"
             >
@@ -399,6 +439,7 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
               byId={byId}
               ownedCounts={ownedCounts}
               onRemove={(id) => handleRemoveOne("main", id)}
+              onView={setSelectedCard}
               format={format}
             />
             <DeckSection
@@ -408,6 +449,7 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
               byId={byId}
               ownedCounts={ownedCounts}
               onRemove={(id) => handleRemoveOne("extra", id)}
+              onView={setSelectedCard}
               format={format}
             />
             <DeckSection
@@ -417,6 +459,7 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
               byId={byId}
               ownedCounts={ownedCounts}
               onRemove={(id) => handleRemoveOne("side", id)}
+              onView={setSelectedCard}
               format={format}
             />
           </>
@@ -430,6 +473,7 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
             onRemoveMain={(id) => handleRemoveOne("main", id)}
             onRemoveSide={(id) => handleRemoveOne("side", id)}
             onRemoveExtra={(id) => handleRemoveOne("extra", id)}
+            onView={setSelectedCard}
             format={format}
           />
         )}
