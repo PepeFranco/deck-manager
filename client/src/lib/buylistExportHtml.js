@@ -1,6 +1,7 @@
 // Builds a single self-contained HTML file (no external requests) that shows
 // the buylist as a checklist for every retro format, for offline use on a
-// phone at a store. Checked state persists in that file's own localStorage.
+// phone at a store. Checked copies persist (per card name, across formats)
+// in that file's own localStorage.
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -136,6 +137,13 @@ export function buildBuylistExportHtml(formats, dataByFormat, imagesByName = {})
       <button id="mode-any2">Any 2 decks</button>
     </div>
   </div>
+  <div class="controls" style="margin-top:0.5rem">
+    <div class="mode-toggle">
+      <button id="group-completion" class="active">By completion</button>
+      <button id="group-letter">A–Z</button>
+    </div>
+    <button id="showCheckedBtn">Show checked</button>
+  </div>
   <div class="progress" id="progress"></div>
 </header>
 <main id="main"></main>
@@ -143,132 +151,187 @@ export function buildBuylistExportHtml(formats, dataByFormat, imagesByName = {})
 <script>
 const DATA = ${JSON.stringify(payload)};
 const IMAGES = ${JSON.stringify(imagesByName)};
-const STORAGE_KEY = "buylist_export_checked";
+// Checks are stored as "copies acquired" per card name, independent of
+// format and mode, so they carry over when switching the dropdown.
+const STORAGE_KEY = "buylist_export_got";
+const LEGACY_KEY = "buylist_export_checked";
+const PREFS_KEY = "buylist_export_prefs";
 
-function loadChecked() {
-  try { return new Set(JSON.parse(localStorage.getItem(STORAGE_KEY)) || []); }
-  catch { return new Set(); }
+function loadGot() {
+  let got = {};
+  try { got = JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; } catch { got = {}; }
+  // Migrate the old per-format/per-mode checked set: a checked card counted
+  // as all copies acquired for that format.
+  try {
+    const legacy = JSON.parse(localStorage.getItem(LEGACY_KEY));
+    if (Array.isArray(legacy)) {
+      legacy.forEach((k) => {
+        const [fmt, m, ...rest] = k.split("|");
+        const name = rest.join("|");
+        const groups = DATA[fmt] && DATA[fmt][m];
+        if (!groups) return;
+        groups.forEach((g) => g.cards.forEach((c) => {
+          if (c.name === name) got[name] = Math.max(got[name] || 0, c.count);
+        }));
+      });
+      localStorage.removeItem(LEGACY_KEY);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(got));
+    }
+  } catch { /* ignore bad legacy data */ }
+  return got;
 }
-function saveChecked(set) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify([...set]));
+function saveGot() { localStorage.setItem(STORAGE_KEY, JSON.stringify(got)); }
+function loadPrefs() {
+  try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch { return {}; }
 }
-let checked = loadChecked();
+function savePrefs() {
+  localStorage.setItem(PREFS_KEY, JSON.stringify({ formatId, mode, groupBy, showChecked }));
+}
 
-let formatId = document.getElementById("formatSelect").value;
-let mode = "any1";
+let got = loadGot();
+const prefs = loadPrefs();
+const formatSelect = document.getElementById("formatSelect");
+if (prefs.formatId && DATA[prefs.formatId]) formatSelect.value = prefs.formatId;
+let formatId = formatSelect.value;
+let mode = prefs.mode === "any2" ? "any2" : "any1";
+let groupBy = prefs.groupBy === "letter" ? "letter" : "completion";
+let showChecked = !!prefs.showChecked;
 
-function key(fmt, m, name) { return fmt + "|" + m + "|" + name; }
+function gotFor(name, count) { return Math.min(got[name] || 0, count); }
+
+function letterOf(name) {
+  const ch = name.replace(/^["'\\s]+/, "").charAt(0).toUpperCase();
+  return ch >= "A" && ch <= "Z" ? ch : "#";
+}
+
+function currentGroups() {
+  const groups = DATA[formatId][mode];
+  if (groupBy === "completion") return groups;
+  const byName = new Map();
+  groups.forEach((g) => g.cards.forEach((c) => {
+    const prev = byName.get(c.name);
+    if (!prev || c.count > prev.count) byName.set(c.name, c);
+  }));
+  const cards = [...byName.values()].sort((a, b) =>
+    a.name.replace(/^["'\\s]+/, "").localeCompare(b.name.replace(/^["'\\s]+/, ""))
+  );
+  const byLetter = new Map();
+  cards.forEach((c) => {
+    const L = letterOf(c.name);
+    if (!byLetter.has(L)) byLetter.set(L, []);
+    byLetter.get(L).push(c);
+  });
+  return [...byLetter.entries()]
+    .sort((a, b) => (a[0] === "#" ? -1 : b[0] === "#" ? 1 : a[0].localeCompare(b[0])))
+    .map(([L, cs]) => ({ heading: L, cards: cs }));
+}
+
+function makeThumb(name) {
+  const src = IMAGES[name];
+  if (src) {
+    const img = document.createElement("img");
+    img.className = "thumb";
+    img.src = src;
+    img.alt = name;
+    return img;
+  }
+  const d = document.createElement("div");
+  d.className = "thumb thumb-fallback";
+  d.textContent = name;
+  return d;
+}
 
 function render() {
-  const groups = DATA[formatId][mode];
+  const groups = currentGroups();
   const main = document.getElementById("main");
   main.innerHTML = "";
-  let total = 0, done = 0;
-
-  if (!groups.length) {
-    main.innerHTML = '<p class="empty">Nothing missing for this format.</p>';
-  }
+  let total = 0, done = 0, rendered = 0;
 
   groups.forEach((g) => {
+    let groupLeft = 0;
+    const ul = document.createElement("ul");
+    g.cards.forEach((c) => {
+      const have = gotFor(c.name, c.count);
+      total += c.count;
+      done += have;
+      groupLeft += c.count - have;
+      for (let i = 0; i < c.count; i++) {
+        const isChecked = i < have;
+        if (isChecked && !showChecked) continue;
+
+        const li = document.createElement("li");
+        if (isChecked) li.classList.add("checked");
+        const label = document.createElement("label");
+
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = isChecked;
+        cb.addEventListener("change", () => {
+          const cur = gotFor(c.name, c.count);
+          const next = cb.checked ? cur + 1 : cur - 1;
+          if (next <= 0) delete got[c.name]; else got[c.name] = next;
+          saveGot();
+          // Small delay so the tap registers visually before the row hides
+          setTimeout(render, cb.checked && !showChecked ? 250 : 0);
+        });
+
+        const qty = document.createElement("span");
+        qty.className = "qty";
+        qty.textContent = c.count > 1 ? (i + 1) + "/" + c.count : "1x";
+
+        const name = document.createElement("span");
+        name.className = "cname";
+        name.textContent = c.name;
+
+        label.appendChild(cb);
+        label.appendChild(makeThumb(c.name));
+        label.appendChild(qty);
+        label.appendChild(name);
+        li.appendChild(label);
+        ul.appendChild(li);
+        rendered++;
+      }
+    });
+    if (!ul.children.length) return;
+
     const div = document.createElement("div");
     div.className = "group";
     const h2 = document.createElement("h2");
     h2.textContent = g.heading;
     const countSpan = document.createElement("span");
     countSpan.className = "count";
-    countSpan.textContent = g.cards.length + " card" + (g.cards.length !== 1 ? "s" : "");
+    countSpan.textContent = groupLeft + " left";
     h2.appendChild(countSpan);
     div.appendChild(h2);
-
-    const ul = document.createElement("ul");
-    g.cards.forEach((c) => {
-      total++;
-      const k = key(formatId, mode, c.name);
-      const isChecked = checked.has(k);
-      if (isChecked) done++;
-
-      const li = document.createElement("li");
-      if (isChecked) li.classList.add("checked");
-      const label = document.createElement("label");
-
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.checked = isChecked;
-      cb.addEventListener("change", () => {
-        if (cb.checked) checked.add(k); else checked.delete(k);
-        saveChecked(checked);
-        li.classList.toggle("checked", cb.checked);
-        updateProgress();
-      });
-
-      const thumbSrc = IMAGES[c.name];
-      let thumb;
-      if (thumbSrc) {
-        thumb = document.createElement("img");
-        thumb.className = "thumb";
-        thumb.src = thumbSrc;
-        thumb.alt = c.name;
-      } else {
-        thumb = document.createElement("div");
-        thumb.className = "thumb thumb-fallback";
-        thumb.textContent = c.name;
-      }
-
-      const qty = document.createElement("span");
-      qty.className = "qty";
-      qty.textContent = c.count + "x";
-
-      const name = document.createElement("span");
-      name.className = "cname";
-      name.textContent = c.name;
-
-      label.appendChild(cb);
-      label.appendChild(thumb);
-      label.appendChild(qty);
-      label.appendChild(name);
-      li.appendChild(label);
-      ul.appendChild(li);
-    });
     div.appendChild(ul);
     main.appendChild(div);
   });
 
-  updateProgressCounts(total, done);
-}
+  if (!total) {
+    main.innerHTML = '<p class="empty">Nothing missing for this format.</p>';
+  } else if (!rendered) {
+    main.innerHTML = '<p class="empty">Everything checked off. Tap "Show checked" to review.</p>';
+  }
 
-function updateProgressCounts(total, done) {
   document.getElementById("progress").textContent = total
-    ? done + " / " + total + " checked off"
+    ? done + " / " + total + " copies checked off"
     : "";
+  document.getElementById("showCheckedBtn").textContent = showChecked ? "Hide checked" : "Show checked";
+  setActive("mode-any1", mode === "any1");
+  setActive("mode-any2", mode === "any2");
+  setActive("group-completion", groupBy === "completion");
+  setActive("group-letter", groupBy === "letter");
+  savePrefs();
 }
 
-function updateProgress() {
-  const groups = DATA[formatId][mode];
-  let total = 0, done = 0;
-  groups.forEach((g) => g.cards.forEach((c) => {
-    total++;
-    if (checked.has(key(formatId, mode, c.name))) done++;
-  }));
-  updateProgressCounts(total, done);
-}
+function setActive(id, on) { document.getElementById(id).classList.toggle("active", on); }
 
-document.getElementById("formatSelect").addEventListener("change", (e) => {
-  formatId = e.target.value;
-  render();
-});
-
-document.getElementById("mode-any1").addEventListener("click", () => {
-  mode = "any1";
-  document.getElementById("mode-any1").classList.add("active");
-  document.getElementById("mode-any2").classList.remove("active");
-  render();
-});
-document.getElementById("mode-any2").addEventListener("click", () => {
-  mode = "any2";
-  document.getElementById("mode-any2").classList.add("active");
-  document.getElementById("mode-any1").classList.remove("active");
-  render();
-});
+formatSelect.addEventListener("change", (e) => { formatId = e.target.value; render(); });
+document.getElementById("mode-any1").addEventListener("click", () => { mode = "any1"; render(); });
+document.getElementById("mode-any2").addEventListener("click", () => { mode = "any2"; render(); });
+document.getElementById("group-completion").addEventListener("click", () => { groupBy = "completion"; render(); });
+document.getElementById("group-letter").addEventListener("click", () => { groupBy = "letter"; render(); });
+document.getElementById("showCheckedBtn").addEventListener("click", () => { showChecked = !showChecked; render(); });
 
 render();
 </script>
