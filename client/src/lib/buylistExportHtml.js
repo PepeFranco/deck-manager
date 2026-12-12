@@ -247,13 +247,22 @@ function render() {
   main.innerHTML = "";
   let total = 0, done = 0, rendered = 0;
 
+  // A card can be in several groups with cumulative counts, so overall
+  // progress uses its highest count only.
+  const maxCounts = new Map();
+  groups.forEach((g) => g.cards.forEach((c) => {
+    maxCounts.set(c.name, Math.max(maxCounts.get(c.name) || 0, c.count));
+  }));
+  maxCounts.forEach((count, name) => {
+    total += count;
+    done += gotFor(name, count);
+  });
+
   groups.forEach((g) => {
     let groupLeft = 0;
     const ul = document.createElement("ul");
     g.cards.forEach((c) => {
       const have = gotFor(c.name, c.count);
-      total += c.count;
-      done += have;
       groupLeft += c.count - have;
       for (let i = 0; i < c.count; i++) {
         const isChecked = i < have;

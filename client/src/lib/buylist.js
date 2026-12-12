@@ -12,131 +12,115 @@ export function computeConsumed(decks, byId) {
   return map;
 }
 
+// Groups cards by how many copies (of anything) a target still needs, where a
+// target is a deck or a pair of decks: { total, shorts: { cardName: copies } }.
+// Each card's count is what the targets in that group need, so a count never
+// exceeds its group's priority. A card reappears in a later group only when a
+// target there needs more copies than the earlier groups did; counts are
+// cumulative (x1 then x3 means 3 copies overall, not 4).
+function groupByCopies(targets, countKey) {
+  const byPriority = new Map(); // priority -> { cardName: most copies needed }
+  targets.forEach(({ total, shorts }) => {
+    if (!byPriority.has(total)) byPriority.set(total, {});
+    const group = byPriority.get(total);
+    Object.entries(shorts).forEach(([name, short]) => {
+      group[name] = Math.max(group[name] || 0, short);
+    });
+  });
+
+  const covered = {}; // cardName -> copies already listed in an earlier group
+  return [...byPriority.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([priority, group]) => {
+      const cards = Object.entries(group)
+        .filter(([name, count]) => count > (covered[name] || 0))
+        .map(([name, count]) => {
+          covered[name] = count;
+          return { name, [countKey]: count };
+        })
+        .sort((a, b) => a[countKey] - b[countKey] || a.name.localeCompare(b.name));
+      return { priority, cards };
+    })
+    .filter((g) => g.cards.length > 0);
+}
+
 export function computeBuylistForFormat(formatId, { decks, byId, ownedCounts, consumed, bought }) {
   const unbuiltDecks = decks.filter((d) => !d.built && (formatId === "all" || !d.format || d.format === formatId));
+  const availableFor = (name) => Math.max(0, (ownedCounts[name] || 0) - (consumed[name] || 0));
+
+  // Copies per deck, counted by name so alternate arts add up
+  const countsByDeck = unbuiltDecks.map((deck) => {
+    const byName = {};
+    [...deck.main, ...deck.extra, ...deck.side].forEach((id) => {
+      const card = byId.get(Number(id));
+      if (card) byName[card.name] = (byName[card.name] || 0) + 1;
+    });
+    return byName;
+  });
 
   const needed = {}; // cardName -> { needed: count, decks: Set }
-  unbuiltDecks.forEach((deck) => {
-    const idCounts = {};
-    [...deck.main, ...deck.extra, ...deck.side].forEach((id) => {
-      idCounts[id] = (idCounts[id] || 0) + 1;
+  const deckTargets = countsByDeck.map((counts, i) => {
+    const shorts = {};
+    let total = 0;
+    Object.entries(counts).forEach(([name, count]) => {
+      const short = count - availableFor(name);
+      if (short <= 0) return;
+      total += short;
+      if (!needed[name]) needed[name] = { needed: 0, decks: new Set() };
+      needed[name].needed = Math.max(needed[name].needed, short);
+      needed[name].decks.add(unbuiltDecks[i].name);
+      if (!bought.has(name)) shorts[name] = short;
     });
-    Object.entries(idCounts).forEach(([id, count]) => {
-      const card = byId.get(Number(id));
-      if (!card) return;
-      const owned = ownedCounts[card.name] || 0;
-      const used = consumed[card.name] || 0;
-      const available = Math.max(0, owned - used);
-      const short = count - available;
-      if (short > 0) {
-        if (!needed[card.name]) needed[card.name] = { needed: 0, decks: new Set() };
-        needed[card.name].needed = Math.max(needed[card.name].needed, short);
-        needed[card.name].decks.add(deck.name);
-      }
-    });
+    return { total, shorts };
   });
   const missingCards = Object.entries(needed)
     .map(([name, info]) => ({ name, needed: info.needed, decks: [...info.decks] }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
   const pending = missingCards.filter((c) => !bought.has(c.name));
-
-  const deckMissingCounts = {};
-  unbuiltDecks.forEach((deck) => {
-    let missing = 0;
-    const idCounts = {};
-    [...deck.main, ...deck.extra, ...deck.side].forEach((id) => {
-      idCounts[id] = (idCounts[id] || 0) + 1;
-    });
-    Object.entries(idCounts).forEach(([id, count]) => {
-      const card = byId.get(Number(id));
-      if (!card) return;
-      const owned = ownedCounts[card.name] || 0;
-      const used = consumed[card.name] || 0;
-      const available = Math.max(0, owned - used);
-      if (available < count) missing += count - available;
-    });
-    deckMissingCounts[deck.name] = missing;
-  });
-
-  const groups = new Map();
-  pending.forEach((item) => {
-    const priority = Math.min(...item.decks.map((d) => deckMissingCounts[d] ?? Infinity));
-    if (!isFinite(priority)) return;
-    if (!groups.has(priority)) groups.set(priority, []);
-    groups.get(priority).push(item);
-  });
-  const groupedByPriority = [...groups.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([priority, cards]) => ({ priority, cards }));
+  const groupedByPriority = groupByCopies(deckTargets, "needed");
 
   // Cards needed to sleeve any 2 unbuilt decks at the same time (worst-case pair per card)
   const countsByCard = {};
   const decksByCard = {};
-  unbuiltDecks.forEach((deck) => {
-    const idCounts = {};
-    [...deck.main, ...deck.extra, ...deck.side].forEach((id) => {
-      idCounts[id] = (idCounts[id] || 0) + 1;
-    });
-    Object.entries(idCounts).forEach(([id, count]) => {
-      const card = byId.get(Number(id));
-      if (!card) return;
-      if (!countsByCard[card.name]) countsByCard[card.name] = [];
-      countsByCard[card.name].push(count);
-      if (!decksByCard[card.name]) decksByCard[card.name] = new Set();
-      decksByCard[card.name].add(deck.name);
+  countsByDeck.forEach((counts, i) => {
+    Object.entries(counts).forEach(([name, count]) => {
+      (countsByCard[name] ||= []).push(count);
+      (decksByCard[name] ||= new Set()).add(unbuiltDecks[i].name);
     });
   });
   const simultaneousCards = Object.entries(countsByCard)
     .map(([name, counts]) => {
       const sorted = [...counts].sort((a, b) => b - a);
       const needed2 = sorted[0] + (sorted[1] || 0);
-      const owned = ownedCounts[name] || 0;
-      const used = consumed[name] || 0;
-      const available = Math.max(0, owned - used);
+      const available = availableFor(name);
       const short = needed2 - available;
       return { name, needed: needed2, owned: available, short, decks: [...decksByCard[name]] };
     })
     .filter((c) => c.short > 0)
     .sort((a, b) => a.short - b.short || a.name.localeCompare(b.name));
 
-  const pairTotals = {};
-  for (let i = 0; i < unbuiltDecks.length; i++) {
-    for (let j = i + 1; j < unbuiltDecks.length; j++) {
-      const d1 = unbuiltDecks[i];
-      const d2 = unbuiltDecks[j];
-      const combined = {};
-      [...d1.main, ...d1.extra, ...d1.side, ...d2.main, ...d2.extra, ...d2.side].forEach((id) => {
-        combined[id] = (combined[id] || 0) + 1;
-      });
+  // Every pair of decks and what it's short on. Cards marked as bought count
+  // as covered, matching the list.
+  const pairTargets = [];
+  for (let i = 0; i < countsByDeck.length; i++) {
+    for (let j = i + 1; j < countsByDeck.length; j++) {
+      const a = countsByDeck[i];
+      const b = countsByDeck[j];
+      const shorts = {};
       let total = 0;
-      Object.entries(combined).forEach(([id, count]) => {
-        const card = byId.get(Number(id));
-        if (!card) return;
-        const available = Math.max(0, (ownedCounts[card.name] || 0) - (consumed[card.name] || 0));
-        total += Math.max(0, count - available);
+      new Set([...Object.keys(a), ...Object.keys(b)]).forEach((name) => {
+        if (bought.has(name)) return;
+        const short = (a[name] || 0) + (b[name] || 0) - availableFor(name);
+        if (short > 0) {
+          total += short;
+          shorts[name] = short;
+        }
       });
-      if (!pairTotals[d1.name]) pairTotals[d1.name] = {};
-      if (!pairTotals[d2.name]) pairTotals[d2.name] = {};
-      pairTotals[d1.name][d2.name] = total;
-      pairTotals[d2.name][d1.name] = total;
+      pairTargets.push({ total, shorts });
     }
   }
-  const any2Pending = simultaneousCards.filter((c) => !bought.has(c.name));
-  const any2Groups = new Map();
-  any2Pending.forEach((item) => {
-    let minPairTotal = Infinity;
-    item.decks.forEach((deckName) => {
-      const pairs = pairTotals[deckName];
-      if (pairs) Object.values(pairs).forEach((t) => { minPairTotal = Math.min(minPairTotal, t); });
-    });
-    if (!isFinite(minPairTotal)) return;
-    if (!any2Groups.has(minPairTotal)) any2Groups.set(minPairTotal, []);
-    any2Groups.get(minPairTotal).push(item);
-  });
-  const any2GroupedByPriority = [...any2Groups.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([priority, cards]) => ({ priority, cards }));
+  const any2GroupedByPriority = groupByCopies(pairTargets, "short");
 
   return { unbuiltDecks, missingCards, pending, groupedByPriority, simultaneousCards, any2GroupedByPriority };
 }
