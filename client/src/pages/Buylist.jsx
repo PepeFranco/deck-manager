@@ -5,6 +5,7 @@ import LegalityBadge from "../components/LegalityBadge";
 import { computeConsumed, computeBuylistForFormat } from "../lib/buylist";
 import { FORMATS } from "../data/formats";
 import { buildBuylistExportHtml } from "../lib/buylistExportHtml";
+import { imageUrl } from "../lib/paths";
 
 const BOUGHT_KEY = "buylist_bought";
 
@@ -138,7 +139,7 @@ export default function Buylist({ deckState, collectionState, cardDb, formatStat
         const card = byName.get(name);
         if (!card) return;
         try {
-          const res = await fetch(`/images/${card.id}`);
+          const res = await fetch(imageUrl(card.id));
           if (!res.ok) return;
           const blob = await res.blob();
           const dataUrl = await new Promise((resolve, reject) => {
@@ -187,14 +188,14 @@ export default function Buylist({ deckState, collectionState, cardDb, formatStat
         />
       )}
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-black">Buylist</h1>
           <p className="text-gray-400 text-sm mt-0.5">
             Missing cards across {unbuiltDecks.length} unbuilt deck{unbuiltDecks.length !== 1 ? "s" : ""}
           </p>
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-4">
           {(() => {
             const any2Pending = simultaneousCards.filter((c) => !bought.has(c.name));
             const activePending = buyMode === "any2" ? any2Pending : pending;
@@ -272,7 +273,7 @@ export default function Buylist({ deckState, collectionState, cardDb, formatStat
                 <div key={item.name} className="relative group cursor-pointer" onClick={() => card && setSelectedCard(card)}>
                   <div className="relative aspect-[421/614] bg-gray-100 rounded overflow-hidden border border-gray-200">
                     {card ? (
-                      <img src={`/images/${card.id}`} alt={card.name} className="w-full h-full object-cover" onError={(e) => { e.currentTarget.style.display = "none"; }} />
+                      <img src={imageUrl(card.id)} alt={card.name} className="w-full h-full object-cover" onError={(e) => { e.currentTarget.style.display = "none"; }} />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-gray-400 text-[10px] p-1 text-center leading-tight">{item.name}</div>
                     )}
@@ -305,7 +306,7 @@ export default function Buylist({ deckState, collectionState, cardDb, formatStat
                 <div key={item.name} className="relative group cursor-pointer" onClick={() => card && setSelectedCard(card)}>
                   <div className="relative aspect-[421/614] bg-gray-100 rounded overflow-hidden border border-gray-200">
                     {card ? (
-                      <img src={`/images/${card.id}`} alt={card.name} className="w-full h-full object-cover" onError={(e) => { e.currentTarget.style.display = "none"; }} />
+                      <img src={imageUrl(card.id)} alt={card.name} className="w-full h-full object-cover" onError={(e) => { e.currentTarget.style.display = "none"; }} />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-gray-400 text-[10px] p-1 text-center leading-tight">{item.name}</div>
                     )}

@@ -2,12 +2,13 @@ import { useState } from "react";
 import LegalityBadge from "./LegalityBadge";
 import RarityTag from "./RarityTag";
 import { FORMATS_BY_ID, DEFAULT_FORMAT_ID } from "../data/formats";
+import { imageUrl as cardImageUrl } from "../lib/paths";
 
 function setPrefix(code) { return code.split("-")[0]; }
 
 export default function CardTile({ card, ownedCount = 0, onAdd, addLabel = "Add", format, onClick, ownedPrints }) {
   const [imgError, setImgError] = useState(false);
-  const imageUrl = `/images/${card.id}`;
+  const imageUrl = cardImageUrl(card.id);
   const fmt = format || FORMATS_BY_ID[DEFAULT_FORMAT_ID];
   const status = fmt.getStatus(card.name, card.tcg_date);
 

@@ -5,3 +5,5 @@ server/data/cards.json
 server/data/images/
 *.ydk
 *.meta.json
+.offline-deploy/
+client/dist-offline/

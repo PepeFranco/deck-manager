@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { imageUrl } from "../lib/paths";
 
 export default function CardThumb({ cardId, name }) {
   const [imgError, setImgError] = useState(false);
@@ -11,7 +12,7 @@ export default function CardThumb({ cardId, name }) {
   }
   return (
     <img
-      src={`/images/${cardId}`}
+      src={imageUrl(cardId)}
       alt={name}
       onError={() => setImgError(true)}
       className="w-9 h-[52px] shrink-0 rounded object-cover border border-gray-200"

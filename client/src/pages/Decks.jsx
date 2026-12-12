@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { exportAllDecks } from "../utils/exportCsv";
 import { searchCards } from "../utils/searchCards";
+import { imageUrl } from "../lib/paths";
 
 function CardFilterModal({ cards, format, filterCards, onUpdate, filterMissingCards, onUpdateMissing, onClose }) {
   const [query, setQuery] = useState("");
@@ -43,7 +44,7 @@ function CardFilterModal({ cards, format, filterCards, onUpdate, filterMissingCa
       <div className="relative group cursor-pointer">
         <div className={`rounded overflow-hidden border ${badgeClass ? "border-red-300" : "border-gray-200"}`}>
           {card
-            ? <img src={`/images/${card.id}`} alt={name} className="w-full block" style={{ aspectRatio: "421/614", objectFit: "cover" }} onError={(e) => { e.currentTarget.style.display = "none"; }} />
+            ? <img src={imageUrl(card.id)} alt={name} className="w-full block" style={{ aspectRatio: "421/614", objectFit: "cover" }} onError={(e) => { e.currentTarget.style.display = "none"; }} />
             : <div className="aspect-[421/614] bg-gray-100 flex items-center justify-center text-[9px] text-gray-400 p-1 text-center leading-tight">{name}</div>
           }
         </div>
@@ -114,7 +115,7 @@ function CardFilterModal({ cards, format, filterCards, onUpdate, filterMissingCa
                 {results.map((card) => (
                   <div key={card.id} className="relative group cursor-pointer">
                     <div className="rounded overflow-hidden border border-gray-200">
-                      <img src={`/images/${card.id}`} alt={card.name} className="w-full block" style={{ aspectRatio: "421/614", objectFit: "cover" }} onError={(e) => { e.currentTarget.style.display = "none"; }} />
+                      <img src={imageUrl(card.id)} alt={card.name} className="w-full block" style={{ aspectRatio: "421/614", objectFit: "cover" }} onError={(e) => { e.currentTarget.style.display = "none"; }} />
                     </div>
                     {filterCards[card.name] && (
                       <span className="absolute bottom-1 right-1 bg-black text-white text-xs font-bold px-1.5 py-0.5 rounded leading-none">×{filterCards[card.name]}</span>
@@ -469,7 +470,7 @@ export default function Decks({ deckState, collectionState, cardDb, formatState 
                         style={{ marginLeft: i === 0 ? 0 : -10, zIndex: i, width: 67 }}
                       >
                         <img
-                          src={`/images/${card.id}`}
+                          src={imageUrl(card.id)}
                           alt={card.name}
                           className="w-full block"
                           style={{ aspectRatio: "421/614", objectFit: "cover" }}

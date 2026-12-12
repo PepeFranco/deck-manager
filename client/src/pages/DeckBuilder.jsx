@@ -5,6 +5,7 @@ import CardDetailModal from "../components/CardDetailModal";
 import { exportDeckRecords } from "../utils/exportCsv";
 import { searchCards } from "../utils/searchCards";
 import { FORMATS_BY_ID, DEFAULT_FORMAT_ID } from "../data/formats";
+import { imageUrl } from "../lib/paths";
 
 const SECTIONS = ["main", "extra", "side"];
 const SECTION_LABELS = { main: "DECK", extra: "EXTRA DECK", side: "SIDE" };
@@ -88,10 +89,71 @@ function getLegalityWarnings(deck, byId, format) {
   return warnings;
 }
 
-// Returns [{id, count, grayscale}] splitting owned vs missing copies
-function splitByOwnership(ids, byId, ownedCounts) {
+// Works out which copies of this deck can't be covered by the collection once
+// cards held by *other* built decks are taken out. Copies are allocated
+// main → extra → side, so the side deck is the first to show as missing.
+// Returns { bySection: { main|extra|side: {name: missingCount} }, list: [...] }
+function computeMissing(deck, allDecks, byId, ownedCounts) {
+  const heldBy = {}; // name -> [{ deckName, count }]
+  if (!deck.built) {
+    allDecks.forEach((d) => {
+      if (!d.built || d.name === deck.name) return;
+      const counts = {};
+      [...d.main, ...d.extra, ...d.side].forEach((id) => {
+        const card = byId.get(id);
+        if (card) counts[card.name] = (counts[card.name] || 0) + 1;
+      });
+      Object.entries(counts).forEach(([n, c]) => {
+        (heldBy[n] ||= []).push({ deckName: d.name, count: c });
+      });
+    });
+  }
+
+  const remaining = {};
+  const getRemaining = (n) => {
+    if (!(n in remaining)) {
+      const held = (heldBy[n] || []).reduce((s, h) => s + h.count, 0);
+      remaining[n] = Math.max(0, (ownedCounts[n] || 0) - held);
+    }
+    return remaining[n];
+  };
+
+  const bySection = { main: {}, extra: {}, side: {} };
+  const totals = {}; // name -> { card, needed, missing }
+  SECTIONS.forEach((section) => {
+    deck[section].forEach((id) => {
+      const card = byId.get(id);
+      if (!card) return;
+      const n = card.name;
+      const t = (totals[n] ||= { card, needed: 0, missing: 0 });
+      t.needed++;
+      if (getRemaining(n) > 0) {
+        remaining[n]--;
+      } else {
+        t.missing++;
+        bySection[section][n] = (bySection[section][n] || 0) + 1;
+      }
+    });
+  });
+
+  const list = Object.values(totals)
+    .filter((t) => t.missing > 0)
+    .map((t) => ({
+      ...t,
+      owned: ownedCounts[t.card.name] || 0,
+      heldBy: heldBy[t.card.name] || [],
+    }))
+    .sort((a, b) => a.card.name.localeCompare(b.card.name));
+
+  return { bySection, list };
+}
+
+// Returns [{id, count, grayscale}] splitting covered vs missing copies.
+// missingByName: {name: number of copies in these ids that are missing}
+function splitByOwnership(ids, byId, missingByName) {
   const totals = new Map();
   ids.forEach((id) => totals.set(id, (totals.get(id) || 0) + 1));
+  const left = { ...missingByName };
   const result = [];
   const added = new Set();
   ids.forEach((id) => {
@@ -99,12 +161,46 @@ function splitByOwnership(ids, byId, ownedCounts) {
     added.add(id);
     const count = totals.get(id);
     const card = byId.get(id);
-    const owned = card ? Math.min(ownedCounts[card.name] || 0, count) : 0;
-    const missing = count - owned;
+    const missing = card ? Math.min(left[card.name] || 0, count) : count;
+    if (card && missing) left[card.name] -= missing;
+    const owned = count - missing;
     if (owned > 0) result.push({ id, count: owned, grayscale: false });
     if (missing > 0) result.push({ id, count: missing, grayscale: true });
   });
   return result;
+}
+
+function MissingSummary({ missing, deck, onView }) {
+  if (missing.list.length === 0) return null;
+  const total = missing.list.reduce((s, m) => s + m.missing, 0);
+  return (
+    <div className="border border-red-200 bg-red-50/40 rounded-lg p-4">
+      <h2 className="text-xs font-bold text-red-600 tracking-widest mb-1 uppercase">
+        Missing ({total})
+      </h2>
+      <p className="text-xs text-gray-500 mb-3">
+        {deck.built
+          ? "Copies you don't own."
+          : "Copies you'd still need to build this deck, after cards held by built decks."}
+      </p>
+      <ul className="flex flex-col gap-1">
+        {missing.list.map((m) => (
+          <li key={m.card.name} className="text-sm flex items-baseline gap-2 flex-wrap">
+            <span className="font-bold text-red-600 w-6 shrink-0">×{m.missing}</span>
+            <button onClick={() => onView(m.card)} className="text-black hover:underline text-left">
+              {m.card.name}
+            </button>
+            <span className="text-xs text-gray-400">
+              own {m.owned}
+              {m.heldBy.length > 0 && (
+                <> · in use by {m.heldBy.map((h) => `${h.deckName}${h.count > 1 ? ` (×${h.count})` : ""}`).join(", ")}</>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 function DeckStats({ deck, byId, format }) {
@@ -151,8 +247,8 @@ function DeckStats({ deck, byId, format }) {
   );
 }
 
-function DeckSection({ label, ids, count, byId, ownedCounts, onRemove, onView, format }) {
-  const entries = useMemo(() => splitByOwnership(ids, byId, ownedCounts), [ids, byId, ownedCounts]);
+function DeckSection({ label, ids, count, byId, missingByName, onRemove, onView, format }) {
+  const entries = useMemo(() => splitByOwnership(ids, byId, missingByName), [ids, byId, missingByName]);
 
   if (ids.length === 0) return null;
 
@@ -177,7 +273,7 @@ function DeckSection({ label, ids, count, byId, ownedCounts, onRemove, onView, f
             >
               <div className={`rounded overflow-hidden border-2 transition-colors ${grayscale ? "border-transparent" : "border-transparent group-hover:border-black"}`}>
                 <img
-                  src={`/images/${card.id}`}
+                  src={imageUrl(card.id)}
                   alt={card.name}
                   className={`w-full block transition-all ${grayscale ? "grayscale opacity-70" : ""}`}
                   style={{ aspectRatio: "421/614" }}
@@ -217,7 +313,7 @@ function DeckSection({ label, ids, count, byId, ownedCounts, onRemove, onView, f
   );
 }
 
-function AlphaView({ main, side, extra, byId, ownedCounts, onRemoveMain, onRemoveSide, onRemoveExtra, onView, format }) {
+function AlphaView({ main, side, extra, byId, missingByName, onRemoveMain, onRemoveSide, onRemoveExtra, onView, format }) {
   const combined = useMemo(() => [...main, ...extra, ...side].sort((a, b) => {
     const ca = byId.get(a), cb = byId.get(b);
     return (ca?.name || "").localeCompare(cb?.name || "");
@@ -235,7 +331,7 @@ function AlphaView({ main, side, extra, byId, ownedCounts, onRemoveMain, onRemov
       ids={combined}
       count={main.length + extra.length + side.length}
       byId={byId}
-      ownedCounts={ownedCounts}
+      missingByName={missingByName}
       onRemove={onRemove}
       onView={onView}
       format={format}
@@ -247,7 +343,7 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
   const { name: encodedName } = useParams();
   const name = decodeURIComponent(encodedName);
   const navigate = useNavigate();
-  const { getDeck, updateDeck, addCard } = deckState;
+  const { decks, getDeck, updateDeck, addCard } = deckState;
   const { ownedCounts } = collectionState;
   const { byId, cards } = cardDb;
   const format = formatState?.format || FORMATS_BY_ID[DEFAULT_FORMAT_ID];
@@ -306,6 +402,14 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
     setSearchResults(searchCards(query, cards, format, { section: addSection }));
   }, [query, cards, format, addSection]);
 
+  const missing = useMemo(() => {
+    if (!deck || !byId.size) return { bySection: { main: {}, extra: {}, side: {} }, combined: {}, list: [] };
+    const m = computeMissing(deck, decks, byId, ownedCounts);
+    const combined = {};
+    SECTIONS.forEach((sec) => Object.entries(m.bySection[sec]).forEach(([n, c]) => { combined[n] = (combined[n] || 0) + c; }));
+    return { ...m, combined };
+  }, [deck, decks, byId, ownedCounts]);
+
   const handleRemoveOne = useCallback((section, id) => {
     if (!deck) return;
     const idx = deck[section].indexOf(id);
@@ -352,7 +456,7 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
   const warnings = getLegalityWarnings(deck, byId, format);
 
   return (
-    <div className="flex h-full gap-0 -m-8">
+    <div className="flex flex-col md:flex-row md:h-full gap-0 -m-4 md:-m-8">
       {selectedCard && (
         <CardDetailModal
           card={selectedCard}
@@ -363,9 +467,9 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
       )}
       {/* Deck view area */}
       <div className="flex-1 bg-white flex flex-col min-w-0">
-      <div className="flex-1 p-6 overflow-y-auto flex flex-col gap-8">
+      <div className="flex-1 p-4 md:p-6 md:overflow-y-auto flex flex-col gap-8 min-w-0">
         {/* Header */}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button onClick={() => navigate("/decks")} className="text-gray-400 hover:text-black text-sm transition-colors">
               ← Decks
@@ -429,6 +533,8 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
           </div>
         )}
 
+        <MissingSummary missing={missing} deck={deck} onView={setSelectedCard} />
+
         {/* Deck sections */}
         {viewMode === "grid" ? (
           <>
@@ -437,7 +543,7 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
               ids={sortIds(deck.main, byId)}
               count={deck.main.length}
               byId={byId}
-              ownedCounts={ownedCounts}
+              missingByName={missing.bySection.main}
               onRemove={(id) => handleRemoveOne("main", id)}
               onView={setSelectedCard}
               format={format}
@@ -447,7 +553,7 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
               ids={sortExtraIds(deck.extra, byId)}
               count={deck.extra.length}
               byId={byId}
-              ownedCounts={ownedCounts}
+              missingByName={missing.bySection.extra}
               onRemove={(id) => handleRemoveOne("extra", id)}
               onView={setSelectedCard}
               format={format}
@@ -457,7 +563,7 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
               ids={sortIds(deck.side, byId)}
               count={deck.side.length}
               byId={byId}
-              ownedCounts={ownedCounts}
+              missingByName={missing.bySection.side}
               onRemove={(id) => handleRemoveOne("side", id)}
               onView={setSelectedCard}
               format={format}
@@ -469,7 +575,7 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
             side={deck.side}
             extra={deck.extra}
             byId={byId}
-            ownedCounts={ownedCounts}
+            missingByName={missing.combined}
             onRemoveMain={(id) => handleRemoveOne("main", id)}
             onRemoveSide={(id) => handleRemoveOne("side", id)}
             onRemoveExtra={(id) => handleRemoveOne("extra", id)}
@@ -486,7 +592,7 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
 
       {/* Search panel */}
       {panelOpen && (
-        <div className="w-72 shrink-0 border-l border-gray-200 bg-white flex flex-col">
+        <div className="w-full md:w-72 shrink-0 border-t md:border-t-0 md:border-l border-gray-200 bg-white flex flex-col">
           {/* Panel tabs */}
           <div className="flex border-b border-gray-100">
             {["search", "records", "notes"].map((tab) => (
@@ -513,7 +619,8 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm text-black placeholder-gray-400 focus:outline-none focus:border-black"
-                  autoFocus
+                  // On phones the panel sits below the deck; focusing it would jump there and open the keyboard
+                  autoFocus={window.matchMedia("(min-width: 768px)").matches}
                 />
                 <div className="flex gap-1">
                   {SECTIONS.map((s) => (
@@ -537,12 +644,12 @@ export default function DeckBuilder({ deckState, collectionState, cardDb, format
                   const atLimit = copiesInDeck >= 3;
                   const owned = ownedCounts[card.name] || 0;
                   const status = format.getStatus(card.name, card.tcg_date);
-                  const imageUrl = `/images/${card.id}`;
+                  const thumbUrl = imageUrl(card.id);
                   return (
                     <div key={card.id} className="flex items-center gap-3 px-4 py-2 border-b border-gray-50 hover:bg-gray-50 group">
                       <div className="w-10 shrink-0 cursor-pointer" onClick={() => setSelectedCard(card)}>
-                        {imageUrl ? (
-                          <img src={imageUrl} alt={card.name} className="w-full rounded hover:opacity-80 transition-opacity" style={{ aspectRatio: "421/614" }} />
+                        {thumbUrl ? (
+                          <img src={thumbUrl} alt={card.name} className="w-full rounded hover:opacity-80 transition-opacity" style={{ aspectRatio: "421/614" }} />
                         ) : (
                           <div className="bg-gray-100 rounded" style={{ aspectRatio: "421/614" }} />
                         )}

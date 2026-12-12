@@ -2,11 +2,12 @@ import { useEffect } from "react";
 import LegalityBadge from "./LegalityBadge";
 import RarityTag from "./RarityTag";
 import { FORMATS_BY_ID, DEFAULT_FORMAT_ID } from "../data/formats";
+import { imageUrl as cardImageUrl } from "../lib/paths";
 
 export default function CardDetailModal({ card, onClose, ownedCount = 0, format, ownedPrints }) {
   const fmt = format || FORMATS_BY_ID[DEFAULT_FORMAT_ID];
   const status = fmt.getStatus(card.name, card.tcg_date);
-  const imageUrl = `/images/${card.id}`;
+  const imageUrl = cardImageUrl(card.id);
 
   useEffect(() => {
     const handler = (e) => { if (e.key === "Escape") onClose(); };

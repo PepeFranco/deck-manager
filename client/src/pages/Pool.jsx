@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import CardDetailModal from "../components/CardDetailModal";
 import RarityTag from "../components/RarityTag";
+import { imageUrl } from "../lib/paths";
 
 
 export default function Pool({ deckState, cardDb, collectionState, formatState }) {
@@ -292,7 +293,7 @@ export default function Pool({ deckState, cardDb, collectionState, formatState }
                       >
                         <div className="relative rounded overflow-hidden border border-gray-200 group-hover:border-black transition-colors">
                           <img
-                            src={`/images/${card.id}`}
+                            src={imageUrl(card.id)}
                             alt={card.name}
                             className={`w-full block${grayscale ? " grayscale opacity-70" : ""}`}
                             style={{ aspectRatio: "421/614", objectFit: "cover" }}
